@@ -23,7 +23,14 @@ function withDeadline<T>(promise: Promise<T>): Promise<T> {
 export async function GET() {
   let client: PoolClient | undefined;
   try {
-    client = await withDeadline(pool.connect());
+    const connectPromise = pool.connect();
+    client = await withDeadline(connectPromise);
+    // If the deadline fires first, pool.connect() may still resolve later
+    // with a checked-out client. Release that late client so it cannot leak
+    // a pool slot; the normal path releases via `client` in finally.
+    void connectPromise.then((lateClient) => {
+      if (lateClient !== client) lateClient.release(true);
+    }).catch(() => {});
     // connectionTimeoutMillis covers connection setup; the statement timeout
     // covers execution on this checked-out session. Neither leaks because the
     // client is discarded in finally.
