@@ -7,7 +7,7 @@ async function main() {
     throw new Error("DATABASE_URL is required to run the seed script.");
   }
 
-  const pool = new Pool({ connectionString });
+  const pool = new Pool({ connectionString, connectionTimeoutMillis: 5_000 });
   const db = drizzle(pool);
 
   try {

@@ -22,8 +22,16 @@ function withDeadline<T>(promise: Promise<T>): Promise<T> {
 
 export async function GET() {
   let client: PoolClient | undefined;
+  let timedOut = false;
   try {
-    client = await pool.connect();
+    const connectPromise = pool.connect();
+    void connectPromise.then((lateClient) => {
+      if (timedOut) lateClient.release(true);
+    }).catch(() => {});
+    client = await withDeadline(connectPromise).catch((err) => {
+      timedOut = true;
+      throw err;
+    });
     // connectionTimeoutMillis covers connection setup; the statement timeout
     // covers execution on this checked-out session. Neither leaks because the
     // client is discarded in finally.
