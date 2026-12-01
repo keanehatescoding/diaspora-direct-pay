@@ -1,3 +1,4 @@
+import { SQL, StringChunk } from "drizzle-orm";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { describe, expect, it } from "vitest";
 import {
@@ -19,13 +20,33 @@ function columns(table: PgTable): string[] {
   return getTableConfig(table).columns.map((c) => c.name);
 }
 
-function uniqueIndexNames(table: PgTable): string[] {
-  return getTableConfig(table)
-    .indexes.filter((i) => i.config.unique)
-    .map((i) => i.config.name ?? "");
+function renderChunk(chunk: unknown): string {
+  if (typeof chunk === "string") return chunk;
+  if (chunk instanceof StringChunk) return chunk.value.join("");
+  if (chunk instanceof SQL) return chunk.queryChunks.map(renderChunk).join("");
+  if (
+    chunk &&
+    typeof chunk === "object" &&
+    "name" in chunk &&
+    typeof (chunk as { name: unknown }).name === "string"
+  ) {
+    return (chunk as { name: string }).name;
+  }
+  return "";
 }
 
-function foreignKeys(table: PgTable): Record<string, { table: string; onDelete?: string }> {
+function uniqueIndexes(table: PgTable): { name: string; columns: string[] }[] {
+  return getTableConfig(table)
+    .indexes.filter((i) => i.config.unique)
+    .map((i) => ({
+      name: i.config.name ?? "",
+      columns: i.config.columns.map(renderChunk).filter((c) => c.length > 0),
+    }));
+}
+
+function foreignKeys(
+  table: PgTable,
+): Record<string, { table: string; onDelete?: string }> {
   const map: Record<string, { table: string; onDelete?: string }> = {};
   for (const fk of getTableConfig(table).foreignKeys) {
     const ref = fk.reference();
@@ -50,11 +71,20 @@ describe("enum vocabulary", () => {
   });
 
   it("locks the accepted payment channels", () => {
-    expect(paymentChannelEnum.enumValues).toEqual(["card", "ach", "wise", "mpesa"]);
+    expect(paymentChannelEnum.enumValues).toEqual([
+      "card",
+      "ach",
+      "wise",
+      "mpesa",
+    ]);
   });
 
   it("locks payment and payout statuses", () => {
-    expect(paymentStatusEnum.enumValues).toEqual(["pending", "succeeded", "failed"]);
+    expect(paymentStatusEnum.enumValues).toEqual([
+      "pending",
+      "succeeded",
+      "failed",
+    ]);
     expect(payoutStatusEnum.enumValues).toEqual(["pending", "paid", "failed"]);
   });
 
@@ -74,19 +104,31 @@ describe("enum vocabulary", () => {
 
 describe("identity and idempotency constraints", () => {
   it("enforces case-insensitive unique user emails", () => {
-    expect(uniqueIndexNames(users)).toContain("users_email_lower_idx");
+    expect(uniqueIndexes(users)).toContainEqual({
+      name: "users_email_lower_idx",
+      columns: ["lower(email)"],
+    });
   });
 
   it("enforces unique merchant slugs", () => {
-    expect(uniqueIndexNames(merchants)).toContain("merchants_slug_idx");
+    expect(uniqueIndexes(merchants)).toContainEqual({
+      name: "merchants_slug_idx",
+      columns: ["slug"],
+    });
   });
 
   it("enforces unique order pickup codes", () => {
-    expect(uniqueIndexNames(orders)).toContain("orders_pickup_code_idx");
+    expect(uniqueIndexes(orders)).toContainEqual({
+      name: "orders_pickup_code_idx",
+      columns: ["pickup_code"],
+    });
   });
 
   it("enforces unique payment references so retries cannot double-charge", () => {
-    expect(uniqueIndexNames(payments)).toContain("payments_reference_idx");
+    expect(uniqueIndexes(payments)).toContainEqual({
+      name: "payments_reference_idx",
+      columns: ["reference"],
+    });
   });
 });
 
@@ -94,17 +136,32 @@ describe("foreign key delete semantics", () => {
   it("restricts deleting senders, recipients or merchants with orders", () => {
     const fks = foreignKeys(orders);
     expect(fks.sender_id).toEqual({ table: "users", onDelete: "restrict" });
-    expect(fks.recipient_id).toEqual({ table: "recipients", onDelete: "restrict" });
-    expect(fks.merchant_id).toEqual({ table: "merchants", onDelete: "restrict" });
+    expect(fks.recipient_id).toEqual({
+      table: "recipients",
+      onDelete: "restrict",
+    });
+    expect(fks.merchant_id).toEqual({
+      table: "merchants",
+      onDelete: "restrict",
+    });
   });
 
   it("cascades order deletion to payments but restricts payouts", () => {
-    expect(foreignKeys(payments).order_id).toEqual({ table: "orders", onDelete: "cascade" });
-    expect(foreignKeys(payouts).order_id).toEqual({ table: "orders", onDelete: "restrict" });
+    expect(foreignKeys(payments).order_id).toEqual({
+      table: "orders",
+      onDelete: "cascade",
+    });
+    expect(foreignKeys(payouts).order_id).toEqual({
+      table: "orders",
+      onDelete: "restrict",
+    });
   });
 
   it("cascades user deletion to their recipients", () => {
-    expect(foreignKeys(recipients).sender_id).toEqual({ table: "users", onDelete: "cascade" });
+    expect(foreignKeys(recipients).sender_id).toEqual({
+      table: "users",
+      onDelete: "cascade",
+    });
   });
 
   it("cascades merchant deletion to its items but restricts order items", () => {
@@ -118,12 +175,20 @@ describe("foreign key delete semantics", () => {
 
 describe("column typing", () => {
   it("types enum-backed columns with their enum", () => {
-    const status = getTableConfig(orders).columns.find((c) => c.name === "status");
+    const status = getTableConfig(orders).columns.find(
+      (c) => c.name === "status",
+    );
     expect(status?.columnType).toBe("PgEnumColumn");
-    expect((status as { enumValues: string[] }).enumValues).toEqual(orderStatusEnum.enumValues);
+    expect((status as { enumValues: string[] }).enumValues).toEqual(
+      orderStatusEnum.enumValues,
+    );
 
-    const kind = getTableConfig(merchants).columns.find((c) => c.name === "kind");
-    expect((kind as { enumValues: string[] }).enumValues).toEqual(categoryKindEnum.enumValues);
+    const kind = getTableConfig(merchants).columns.find(
+      (c) => c.name === "kind",
+    );
+    expect((kind as { enumValues: string[] }).enumValues).toEqual(
+      categoryKindEnum.enumValues,
+    );
   });
 
   it("keeps money and FX columns present and non-null", () => {
@@ -137,8 +202,15 @@ describe("column typing", () => {
         "fx_rate_ppm",
       ]),
     );
-    for (const name of ["sender_amount", "merchant_amount_kes", "fee_kes", "fx_rate_ppm"]) {
-      const column = getTableConfig(orders).columns.find((c) => c.name === name);
+    for (const name of [
+      "sender_amount",
+      "merchant_amount_kes",
+      "fee_kes",
+      "fx_rate_ppm",
+    ]) {
+      const column = getTableConfig(orders).columns.find(
+        (c) => c.name === name,
+      );
       expect(column?.notNull).toBe(true);
     }
   });
