@@ -186,6 +186,7 @@ describe("column typing", () => {
     const kind = getTableConfig(merchants).columns.find(
       (c) => c.name === "kind",
     );
+    expect(kind?.columnType).toBe("PgEnumColumn");
     expect((kind as { enumValues: string[] }).enumValues).toEqual(
       categoryKindEnum.enumValues,
     );
