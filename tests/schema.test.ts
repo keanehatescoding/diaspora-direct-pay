@@ -1,0 +1,218 @@
+import { SQL, StringChunk } from "drizzle-orm";
+import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import { describe, expect, it } from "vitest";
+import {
+  categoryKindEnum,
+  merchantItems,
+  merchants,
+  orderStatusEnum,
+  orders,
+  paymentChannelEnum,
+  paymentStatusEnum,
+  payments,
+  payoutStatusEnum,
+  payouts,
+  recipients,
+  users,
+} from "../src/db/schema";
+
+function columns(table: PgTable): string[] {
+  return getTableConfig(table).columns.map((c) => c.name);
+}
+
+function renderChunk(chunk: unknown): string {
+  if (typeof chunk === "string") return chunk;
+  if (chunk instanceof StringChunk) return chunk.value.join("");
+  if (chunk instanceof SQL) return chunk.queryChunks.map(renderChunk).join("");
+  if (
+    chunk &&
+    typeof chunk === "object" &&
+    "name" in chunk &&
+    typeof (chunk as { name: unknown }).name === "string"
+  ) {
+    return (chunk as { name: string }).name;
+  }
+  return "";
+}
+
+function uniqueIndexes(table: PgTable): { name: string; columns: string[] }[] {
+  return getTableConfig(table)
+    .indexes.filter((i) => i.config.unique)
+    .map((i) => ({
+      name: i.config.name ?? "",
+      columns: i.config.columns.map(renderChunk).filter((c) => c.length > 0),
+    }));
+}
+
+function foreignKeys(
+  table: PgTable,
+): Record<string, { table: string; onDelete?: string }> {
+  const map: Record<string, { table: string; onDelete?: string }> = {};
+  for (const fk of getTableConfig(table).foreignKeys) {
+    const ref = fk.reference();
+    const column = ref.columns.map((c) => c.name).join(",");
+    map[column] = {
+      table: getTableConfig(ref.foreignTable).name,
+      onDelete: fk.onDelete,
+    };
+  }
+  return map;
+}
+
+describe("enum vocabulary", () => {
+  it("locks the order lifecycle states", () => {
+    expect(orderStatusEnum.enumValues).toEqual([
+      "pending_payment",
+      "paid",
+      "fulfilled",
+      "cancelled",
+      "refunded",
+    ]);
+  });
+
+  it("locks the accepted payment channels", () => {
+    expect(paymentChannelEnum.enumValues).toEqual([
+      "card",
+      "ach",
+      "wise",
+      "mpesa",
+    ]);
+  });
+
+  it("locks payment and payout statuses", () => {
+    expect(paymentStatusEnum.enumValues).toEqual([
+      "pending",
+      "succeeded",
+      "failed",
+    ]);
+    expect(payoutStatusEnum.enumValues).toEqual(["pending", "paid", "failed"]);
+  });
+
+  it("locks the value-in-kind categories", () => {
+    expect(categoryKindEnum.enumValues).toEqual([
+      "groceries",
+      "fuel",
+      "pharmacy",
+      "utilities",
+      "school_fees",
+      "medical",
+      "airtime",
+      "other",
+    ]);
+  });
+});
+
+describe("identity and idempotency constraints", () => {
+  it("enforces case-insensitive unique user emails", () => {
+    expect(uniqueIndexes(users)).toContainEqual({
+      name: "users_email_lower_idx",
+      columns: ["lower(email)"],
+    });
+  });
+
+  it("enforces unique merchant slugs", () => {
+    expect(uniqueIndexes(merchants)).toContainEqual({
+      name: "merchants_slug_idx",
+      columns: ["slug"],
+    });
+  });
+
+  it("enforces unique order pickup codes", () => {
+    expect(uniqueIndexes(orders)).toContainEqual({
+      name: "orders_pickup_code_idx",
+      columns: ["pickup_code"],
+    });
+  });
+
+  it("enforces unique payment references so retries cannot double-charge", () => {
+    expect(uniqueIndexes(payments)).toContainEqual({
+      name: "payments_reference_idx",
+      columns: ["reference"],
+    });
+  });
+});
+
+describe("foreign key delete semantics", () => {
+  it("restricts deleting senders, recipients or merchants with orders", () => {
+    const fks = foreignKeys(orders);
+    expect(fks.sender_id).toEqual({ table: "users", onDelete: "restrict" });
+    expect(fks.recipient_id).toEqual({
+      table: "recipients",
+      onDelete: "restrict",
+    });
+    expect(fks.merchant_id).toEqual({
+      table: "merchants",
+      onDelete: "restrict",
+    });
+  });
+
+  it("cascades order deletion to payments but restricts payouts", () => {
+    expect(foreignKeys(payments).order_id).toEqual({
+      table: "orders",
+      onDelete: "cascade",
+    });
+    expect(foreignKeys(payouts).order_id).toEqual({
+      table: "orders",
+      onDelete: "restrict",
+    });
+  });
+
+  it("cascades user deletion to their recipients", () => {
+    expect(foreignKeys(recipients).sender_id).toEqual({
+      table: "users",
+      onDelete: "cascade",
+    });
+  });
+
+  it("cascades merchant deletion to its items but restricts order items", () => {
+    expect(foreignKeys(merchantItems).merchant_id).toEqual({
+      table: "merchants",
+      onDelete: "cascade",
+    });
+    expect(foreignKeys(orders).merchant_id.onDelete).toBe("restrict");
+  });
+});
+
+describe("column typing", () => {
+  it("types enum-backed columns with their enum", () => {
+    const status = getTableConfig(orders).columns.find(
+      (c) => c.name === "status",
+    );
+    expect(status?.columnType).toBe("PgEnumColumn");
+    expect((status as { enumValues: string[] }).enumValues).toEqual(
+      orderStatusEnum.enumValues,
+    );
+
+    const kind = getTableConfig(merchants).columns.find(
+      (c) => c.name === "kind",
+    );
+    expect(kind?.columnType).toBe("PgEnumColumn");
+    expect((kind as { enumValues: string[] }).enumValues).toEqual(
+      categoryKindEnum.enumValues,
+    );
+  });
+
+  it("keeps money and FX columns present and non-null", () => {
+    const names = columns(orders);
+    expect(names).toEqual(
+      expect.arrayContaining([
+        "sender_amount",
+        "sender_currency",
+        "merchant_amount_kes",
+        "fee_kes",
+        "fx_rate_ppm",
+      ]),
+    );
+    for (const name of [
+      "sender_amount",
+      "merchant_amount_kes",
+      "fee_kes",
+      "fx_rate_ppm",
+    ]) {
+      const column = getTableConfig(orders).columns.find(
+        (c) => c.name === name,
+      );
+      expect(column?.notNull).toBe(true);
+    }
+  });
+});
