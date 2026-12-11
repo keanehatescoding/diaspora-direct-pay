@@ -194,7 +194,7 @@ describe("amount check constraints", () => {
     expect(checks(merchants)).toEqual([
       {
         name: "merchants_fee_bps_range",
-        expression: expect.stringContaining("fee_bps >= 0 AND fee_bps <= 10000"),
+        expression: "fee_bps >= 0 AND fee_bps <= 10000",
       },
     ]);
   });
@@ -203,13 +203,13 @@ describe("amount check constraints", () => {
     expect(checks(merchantItems)).toEqual([
       {
         name: "merchant_items_price_kes_non_negative",
-        expression: expect.stringContaining("price_kes >= 0"),
+        expression: "price_kes >= 0",
       },
     ]);
     expect(checks(orderItems)).toEqual([
       {
         name: "order_items_quantity_and_price_valid",
-        expression: expect.stringContaining("quantity > 0 AND price_kes >= 0"),
+        expression: "quantity > 0 AND price_kes >= 0",
       },
     ]);
   });
@@ -217,23 +217,22 @@ describe("amount check constraints", () => {
   it("rejects negative order amounts and a non-positive FX rate", () => {
     const [orderCheck] = checks(orders);
     expect(orderCheck.name).toBe("orders_amounts_non_negative");
-    expect(orderCheck.expression).toContain("sender_amount >= 0");
-    expect(orderCheck.expression).toContain("merchant_amount_kes >= 0");
-    expect(orderCheck.expression).toContain("fee_kes >= 0");
-    expect(orderCheck.expression).toContain("fx_rate_ppm > 0");
+    expect(orderCheck.expression).toBe(
+      "sender_amount >= 0 AND merchant_amount_kes >= 0 AND fee_kes >= 0 AND fx_rate_ppm > 0",
+    );
   });
 
   it("rejects negative payment and payout amounts", () => {
     expect(checks(payments)).toEqual([
       {
         name: "payments_amount_non_negative",
-        expression: expect.stringContaining("amount >= 0"),
+        expression: "amount >= 0",
       },
     ]);
     expect(checks(payouts)).toEqual([
       {
         name: "payouts_amount_kes_non_negative",
-        expression: expect.stringContaining("amount_kes >= 0"),
+        expression: "amount_kes >= 0",
       },
     ]);
   });
