@@ -1,6 +1,7 @@
 import { relations, sql } from "drizzle-orm";
 import {
   boolean,
+  check,
   index,
   integer,
   pgEnum,
@@ -101,7 +102,12 @@ export const merchants = pgTable(
     feeBps: integer("fee_bps").notNull().default(300),
     ...timestamps,
   },
-  (t) => [uniqueIndex("merchants_slug_idx").on(t.slug), index("merchants_kind_town_idx").on(t.kind, t.town)],
+  (t) => [
+    uniqueIndex("merchants_slug_idx").on(t.slug),
+    index("merchants_kind_town_idx").on(t.kind, t.town),
+    // Basis points: a fee cannot be negative or exceed 100% of the order.
+    check("merchants_fee_bps_range", sql`${t.feeBps} >= 0 AND ${t.feeBps} <= 10000`),
+  ],
 );
 
 /** A SKU the merchant offers (specific brand, size, price). */
@@ -118,7 +124,10 @@ export const merchantItems = pgTable(
     active: boolean("active").notNull().default(true),
     ...timestamps,
   },
-  (t) => [index("merchant_items_merchant_idx").on(t.merchantId)],
+  (t) => [
+    index("merchant_items_merchant_idx").on(t.merchantId),
+    check("merchant_items_price_kes_non_negative", sql`${t.priceKes} >= 0`),
+  ],
 );
 
 export const orders = pgTable(
@@ -152,6 +161,11 @@ export const orders = pgTable(
     uniqueIndex("orders_pickup_code_idx").on(t.pickupCode),
     index("orders_sender_idx").on(t.senderId, t.createdAt),
     index("orders_merchant_idx").on(t.merchantId, t.status),
+    // Money amounts cannot be negative; an FX rate must be positive to convert at all.
+    check(
+      "orders_amounts_non_negative",
+      sql`${t.senderAmount} >= 0 AND ${t.merchantAmountKes} >= 0 AND ${t.feeKes} >= 0 AND ${t.fxRate} > 0`,
+    ),
   ],
 );
 
@@ -168,7 +182,13 @@ export const orderItems = pgTable(
     quantity: integer("quantity").notNull(),
     priceKes: integer("price_kes").notNull(),
   },
-  (t) => [index("order_items_order_idx").on(t.orderId)],
+  (t) => [
+    index("order_items_order_idx").on(t.orderId),
+    check(
+      "order_items_quantity_and_price_valid",
+      sql`${t.quantity} > 0 AND ${t.priceKes} >= 0`,
+    ),
+  ],
 );
 
 export const payments = pgTable(
@@ -186,7 +206,10 @@ export const payments = pgTable(
     paidAt: timestamp("paid_at", { withTimezone: true }),
     ...timestamps,
   },
-  (t) => [uniqueIndex("payments_reference_idx").on(t.reference)],
+  (t) => [
+    uniqueIndex("payments_reference_idx").on(t.reference),
+    check("payments_amount_non_negative", sql`${t.amount} >= 0`),
+  ],
 );
 
 export const payouts = pgTable(
@@ -206,7 +229,10 @@ export const payouts = pgTable(
     paidAt: timestamp("paid_at", { withTimezone: true }),
     ...timestamps,
   },
-  (t) => [index("payouts_merchant_idx").on(t.merchantId, t.createdAt)],
+  (t) => [
+    index("payouts_merchant_idx").on(t.merchantId, t.createdAt),
+    check("payouts_amount_kes_non_negative", sql`${t.amountKes} >= 0`),
+  ],
 );
 
 export const orderRelations = relations(orders, ({ one, many }) => ({
