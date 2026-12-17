@@ -231,6 +231,12 @@ export const payouts = pgTable(
   },
   (t) => [
     index("payouts_merchant_idx").on(t.merchantId, t.createdAt),
+    // Retries or duplicate provider callbacks must not record the same external
+    // transaction twice. NULL means "not sent to the provider yet", so multiple
+    // pending payouts may legitimately have no external ref.
+    uniqueIndex("payouts_external_ref_idx")
+      .on(t.externalRef)
+      .where(sql`${t.externalRef} IS NOT NULL`),
     check("payouts_amount_kes_non_negative", sql`${t.amountKes} >= 0`),
   ],
 );

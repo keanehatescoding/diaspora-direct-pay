@@ -44,12 +44,15 @@ function renderChunk(chunk: unknown): string {
   return "";
 }
 
-function uniqueIndexes(table: PgTable): { name: string; columns: string[] }[] {
+function uniqueIndexes(
+  table: PgTable,
+): { name: string; columns: string[]; where: string | null }[] {
   return getTableConfig(table)
     .indexes.filter((i) => i.config.unique)
     .map((i) => ({
       name: i.config.name ?? "",
       columns: i.config.columns.map(renderChunk).filter((c) => c.length > 0),
+      where: i.config.where ? renderChunk(i.config.where) : null,
     }));
 }
 
@@ -123,6 +126,7 @@ describe("identity and idempotency constraints", () => {
     expect(uniqueIndexes(users)).toContainEqual({
       name: "users_email_lower_idx",
       columns: ["lower(email)"],
+      where: null,
     });
   });
 
@@ -130,6 +134,7 @@ describe("identity and idempotency constraints", () => {
     expect(uniqueIndexes(merchants)).toContainEqual({
       name: "merchants_slug_idx",
       columns: ["slug"],
+      where: null,
     });
   });
 
@@ -137,6 +142,7 @@ describe("identity and idempotency constraints", () => {
     expect(uniqueIndexes(orders)).toContainEqual({
       name: "orders_pickup_code_idx",
       columns: ["pickup_code"],
+      where: null,
     });
   });
 
@@ -144,6 +150,15 @@ describe("identity and idempotency constraints", () => {
     expect(uniqueIndexes(payments)).toContainEqual({
       name: "payments_reference_idx",
       columns: ["reference"],
+      where: null,
+    });
+  });
+
+  it("enforces unique payout external refs only when present", () => {
+    expect(uniqueIndexes(payouts)).toContainEqual({
+      name: "payouts_external_ref_idx",
+      columns: ["external_ref"],
+      where: "external_ref IS NOT NULL",
     });
   });
 });

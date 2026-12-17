@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "payouts_external_ref_idx" ON "payouts" USING btree ("external_ref") WHERE "payouts"."external_ref" IS NOT NULL;
