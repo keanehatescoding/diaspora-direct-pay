@@ -65,4 +65,62 @@ describe("GET /api/health", () => {
     // A stalled session must not be handed back to the pool.
     expect(client.release).toHaveBeenCalledWith(true);
   }, 10_000);
+
+  it("releases a client that connects after the deadline", async () => {
+    vi.useFakeTimers();
+    try {
+      const client = fakeClient();
+      let resolveConnect!: (value: PoolClient) => void;
+      connectMock.mockReturnValue(
+        new Promise<PoolClient>((resolve) => {
+          resolveConnect = resolve;
+        }),
+      );
+
+      const responsePromise = GET();
+      await vi.advanceTimersByTimeAsync(5_000);
+      const res = await responsePromise;
+
+      expect(res.status).toBe(503);
+      await expect(res.json()).resolves.toEqual({ ok: false });
+
+      // The connection arrived too late to use; it must not leak a pool slot.
+      resolveConnect(client);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(client.release).toHaveBeenCalledWith(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ignores a late query rejection after the deadline wins", async () => {
+    vi.useFakeTimers();
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    try {
+      let rejectQuery!: (reason: unknown) => void;
+      const client = fakeClient({
+        query: vi.fn().mockReturnValue(
+          new Promise((_, reject) => {
+            rejectQuery = reject;
+          }),
+        ),
+      } as Partial<PoolClient>);
+      connectMock.mockResolvedValue(client);
+
+      const responsePromise = GET();
+      await vi.advanceTimersByTimeAsync(5_000);
+      const res = await responsePromise;
+
+      expect(res.status).toBe(503);
+      rejectQuery(new Error("db blew up late"));
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", unhandled);
+      vi.useRealTimers();
+    }
+  });
 });
