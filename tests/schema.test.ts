@@ -161,6 +161,56 @@ describe("identity and idempotency constraints", () => {
       where: "external_ref IS NOT NULL",
     });
   });
+
+  it("allows at most one non-failed payout per order so a merchant is paid once", () => {
+    expect(uniqueIndexes(payouts)).toContainEqual({
+      name: "payouts_order_active_idx",
+      columns: ["order_id"],
+      where: "status <> 'failed'",
+    });
+  });
+});
+
+describe("cross-party ownership", () => {
+  function compositeForeignKey(table: PgTable, name: string) {
+    const fk = getTableConfig(table).foreignKeys.find((f) => f.getName() === name);
+    if (!fk) return undefined;
+    const ref = fk.reference();
+    return {
+      columns: ref.columns.map((c) => c.name),
+      table: getTableConfig(ref.foreignTable).name,
+      foreignColumns: ref.foreignColumns.map((c) => c.name),
+      onDelete: fk.onDelete,
+    };
+  }
+
+  it("only lets a sender order for their own recipients", () => {
+    expect(compositeForeignKey(orders, "orders_recipient_sender_fk")).toEqual({
+      columns: ["recipient_id", "sender_id"],
+      table: "recipients",
+      foreignColumns: ["id", "sender_id"],
+      onDelete: "restrict",
+    });
+    expect(uniqueIndexes(recipients)).toContainEqual({
+      name: "recipients_id_sender_idx",
+      columns: ["id", "sender_id"],
+      where: null,
+    });
+  });
+
+  it("only pays out to the merchant that owns the order", () => {
+    expect(compositeForeignKey(payouts, "payouts_order_merchant_fk")).toEqual({
+      columns: ["order_id", "merchant_id"],
+      table: "orders",
+      foreignColumns: ["id", "merchant_id"],
+      onDelete: "restrict",
+    });
+    expect(uniqueIndexes(orders)).toContainEqual({
+      name: "orders_id_merchant_idx",
+      columns: ["id", "merchant_id"],
+      where: null,
+    });
+  });
 });
 
 describe("foreign key delete semantics", () => {
