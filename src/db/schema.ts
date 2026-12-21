@@ -2,6 +2,7 @@ import { relations, sql } from "drizzle-orm";
 import {
   boolean,
   check,
+  foreignKey,
   index,
   integer,
   pgEnum,
@@ -83,7 +84,11 @@ export const recipients = pgTable(
     town: text("town"),
     ...timestamps,
   },
-  (t) => [index("recipients_sender_idx").on(t.senderId)],
+  (t) => [
+    index("recipients_sender_idx").on(t.senderId),
+    // Target for orders' composite (recipient_id, sender_id) foreign key.
+    uniqueIndex("recipients_id_sender_idx").on(t.id, t.senderId),
+  ],
 );
 
 /** A merchant that fulfils value-in-kind orders (supermarket, pharmacy, fuel station, school). */
@@ -161,6 +166,16 @@ export const orders = pgTable(
     uniqueIndex("orders_pickup_code_idx").on(t.pickupCode),
     index("orders_sender_idx").on(t.senderId, t.createdAt),
     index("orders_merchant_idx").on(t.merchantId, t.status),
+    // A sender may only order for their own recipients. The plain recipient_id
+    // FK alone would accept another sender's recipient id (e.g. a tampered
+    // checkout form), sending goods to a stranger's family on this sender's card.
+    foreignKey({
+      name: "orders_recipient_sender_fk",
+      columns: [t.recipientId, t.senderId],
+      foreignColumns: [recipients.id, recipients.senderId],
+    }).onDelete("restrict"),
+    // Target for payouts' composite (order_id, merchant_id) foreign key.
+    uniqueIndex("orders_id_merchant_idx").on(t.id, t.merchantId),
     // Money amounts cannot be negative; an FX rate must be positive to convert at all.
     check(
       "orders_amounts_non_negative",
@@ -237,6 +252,19 @@ export const payouts = pgTable(
     uniqueIndex("payouts_external_ref_idx")
       .on(t.externalRef)
       .where(sql`${t.externalRef} IS NOT NULL`),
+    // An order is settled to its merchant once. A failed payout may be retried,
+    // but a second pending/paid payout for the same order would pay the
+    // merchant twice.
+    uniqueIndex("payouts_order_active_idx")
+      .on(t.orderId)
+      .where(sql`${t.status} <> 'failed'`),
+    // A payout must go to the merchant that fulfilled the order, never to a
+    // different merchant's paybill/bank account.
+    foreignKey({
+      name: "payouts_order_merchant_fk",
+      columns: [t.orderId, t.merchantId],
+      foreignColumns: [orders.id, orders.merchantId],
+    }).onDelete("restrict"),
     check("payouts_amount_kes_non_negative", sql`${t.amountKes} >= 0`),
   ],
 );
