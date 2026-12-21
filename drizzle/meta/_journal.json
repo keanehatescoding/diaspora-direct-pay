@@ -22,6 +22,13 @@
       "when": 1797547387074,
       "tag": "0002_secret_switch",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797856175553,
+      "tag": "0003_order_party_integrity",
+      "breakpoints": true
     }
   ]
 }

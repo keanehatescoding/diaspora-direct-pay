@@ -1,0 +1,5 @@
+CREATE UNIQUE INDEX "recipients_id_sender_idx" ON "recipients" USING btree ("id","sender_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "orders_id_merchant_idx" ON "orders" USING btree ("id","merchant_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "payouts_order_active_idx" ON "payouts" USING btree ("order_id") WHERE "payouts"."status" <> 'failed';--> statement-breakpoint
+ALTER TABLE "orders" ADD CONSTRAINT "orders_recipient_sender_fk" FOREIGN KEY ("recipient_id","sender_id") REFERENCES "public"."recipients"("id","sender_id") ON DELETE restrict ON UPDATE no action NOT VALID;--> statement-breakpoint
+ALTER TABLE "payouts" ADD CONSTRAINT "payouts_order_merchant_fk" FOREIGN KEY ("order_id","merchant_id") REFERENCES "public"."orders"("id","merchant_id") ON DELETE restrict ON UPDATE no action NOT VALID;
