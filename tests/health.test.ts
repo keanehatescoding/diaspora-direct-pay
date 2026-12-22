@@ -95,6 +95,7 @@ describe("GET /api/health", () => {
   });
 
   it("ignores a late query rejection after the deadline wins", async () => {
+    const realSetImmediate = globalThis.setImmediate;
     vi.useFakeTimers();
     const unhandled = vi.fn();
     process.on("unhandledRejection", unhandled);
@@ -115,8 +116,7 @@ describe("GET /api/health", () => {
 
       expect(res.status).toBe(503);
       rejectQuery(new Error("db blew up late"));
-      await Promise.resolve();
-      await Promise.resolve();
+      await new Promise((resolve) => realSetImmediate(resolve));
       expect(unhandled).not.toHaveBeenCalled();
     } finally {
       process.off("unhandledRejection", unhandled);
