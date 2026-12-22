@@ -94,6 +94,33 @@ describe("GET /api/health", () => {
     }
   });
 
+  it("releases a client that connects before the timeout handler runs", async () => {
+    vi.useFakeTimers();
+    try {
+      const client = fakeClient();
+      let resolveConnect!: (value: PoolClient) => void;
+      connectMock.mockReturnValue(
+        new Promise<PoolClient>((resolve) => {
+          resolveConnect = resolve;
+        }),
+      );
+
+      const responsePromise = GET();
+      // Fire the deadline and resolve the connection in the same synchronous
+      // turn: the deadline wins, but connect() settles before GET's catch runs.
+      vi.advanceTimersByTime(5_000);
+      resolveConnect(client);
+      const res = await responsePromise;
+
+      expect(res.status).toBe(503);
+      await expect(res.json()).resolves.toEqual({ ok: false });
+      expect(client.release).toHaveBeenCalledTimes(1);
+      expect(client.release).toHaveBeenCalledWith(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("ignores a late query rejection after the deadline wins", async () => {
     const realSetImmediate = globalThis.setImmediate;
     vi.useFakeTimers();
