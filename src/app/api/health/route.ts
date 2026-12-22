@@ -15,6 +15,9 @@ function withDeadline<T>(promise: Promise<T>): Promise<T> {
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error("health probe timed out")), DEADLINE_MS);
   });
+  // If the deadline wins, the original promise may still reject later; observe
+  // it so that rejection does not become unhandled.
+  void promise.catch(() => {});
   return Promise.race([promise, timeout]).finally(() => {
     if (timer) clearTimeout(timer);
   });
@@ -23,15 +26,21 @@ function withDeadline<T>(promise: Promise<T>): Promise<T> {
 export async function GET() {
   let client: PoolClient | undefined;
   let timedOut = false;
+  let lateClient: PoolClient | undefined;
   try {
     const connectPromise = pool.connect();
-    void connectPromise.then((lateClient) => {
-      if (timedOut) lateClient.release(true);
-    }).catch(() => {});
-    client = await withDeadline(connectPromise).catch((err) => {
+    void connectPromise.then((connected) => {
+      lateClient = connected;
+      if (timedOut) connected.release(true);
+    }, () => {});
+    try {
+      client = await withDeadline(connectPromise);
+    } catch (err) {
       timedOut = true;
+      // Close the race where connect() resolved before this timeout handler ran.
+      if (lateClient && lateClient !== client) lateClient.release(true);
       throw err;
-    });
+    }
     // connectionTimeoutMillis covers connection setup; the statement timeout
     // covers execution on this checked-out session. Neither leaks because the
     // client is discarded in finally.
