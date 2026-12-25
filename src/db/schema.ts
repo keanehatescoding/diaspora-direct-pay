@@ -131,6 +131,8 @@ export const merchantItems = pgTable(
   },
   (t) => [
     index("merchant_items_merchant_idx").on(t.merchantId),
+    // Target for order_items' composite (item_id, merchant_id) foreign key.
+    uniqueIndex("merchant_items_id_merchant_idx").on(t.id, t.merchantId),
     check("merchant_items_price_kes_non_negative", sql`${t.priceKes} >= 0`),
   ],
 );
@@ -194,11 +196,26 @@ export const orderItems = pgTable(
     itemId: uuid("item_id")
       .notNull()
       .references(() => merchantItems.id, { onDelete: "restrict" }),
+    // Denormalized so composite FKs can prove the item belongs to the same
+    // merchant as the order (prevents mixing merchants in one order).
+    merchantId: uuid("merchant_id").notNull(),
     quantity: integer("quantity").notNull(),
     priceKes: integer("price_kes").notNull(),
   },
   (t) => [
     index("order_items_order_idx").on(t.orderId),
+    // An order line may only reference its own order, and that order's merchant.
+    foreignKey({
+      name: "order_items_order_merchant_fk",
+      columns: [t.orderId, t.merchantId],
+      foreignColumns: [orders.id, orders.merchantId],
+    }).onDelete("cascade"),
+    // The item must belong to the same merchant as the order line.
+    foreignKey({
+      name: "order_items_item_merchant_fk",
+      columns: [t.itemId, t.merchantId],
+      foreignColumns: [merchantItems.id, merchantItems.merchantId],
+    }).onDelete("restrict"),
     check(
       "order_items_quantity_and_price_valid",
       sql`${t.quantity} > 0 AND ${t.priceKes} >= 0`,
