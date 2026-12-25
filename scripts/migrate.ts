@@ -6,10 +6,11 @@ import { drizzle } from "drizzle-orm/node-postgres";
 const migrationsFolder = "./drizzle";
 
 // Constraints added as NOT VALID (CHECKs from drizzle/0001_add_amount_checks.sql,
-// composite FKs from drizzle/0003_order_party_integrity.sql): creation enforces
-// them on new writes without scanning (and ACCESS EXCLUSIVE-locking) existing
-// rows. Table/constraint names are compile-time literals from this list, never
-// user input, so quoting them below is safe.
+// composite FKs from drizzle/0003_order_party_integrity.sql and
+// drizzle/0004_order_item_merchant_integrity.sql): creation enforces them on new
+// writes without scanning (and ACCESS EXCLUSIVE-locking) existing rows.
+// Table/constraint names are compile-time literals from this list, never user
+// input, so quoting them below is safe.
 const notValidConstraints = [
   ["merchant_items", "merchant_items_price_kes_non_negative"],
   ["merchants", "merchants_fee_bps_range"],
@@ -19,6 +20,8 @@ const notValidConstraints = [
   ["payouts", "payouts_amount_kes_non_negative"],
   ["orders", "orders_recipient_sender_fk"],
   ["payouts", "payouts_order_merchant_fk"],
+  ["order_items", "order_items_order_merchant_fk"],
+  ["order_items", "order_items_item_merchant_fk"],
 ] as const;
 
 /**

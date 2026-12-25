@@ -211,6 +211,26 @@ describe("cross-party ownership", () => {
       where: null,
     });
   });
+
+  it("only allows order items from the order's merchant", () => {
+    expect(compositeForeignKey(orderItems, "order_items_order_merchant_fk")).toEqual({
+      columns: ["order_id", "merchant_id"],
+      table: "orders",
+      foreignColumns: ["id", "merchant_id"],
+      onDelete: "cascade",
+    });
+    expect(compositeForeignKey(orderItems, "order_items_item_merchant_fk")).toEqual({
+      columns: ["item_id", "merchant_id"],
+      table: "merchant_items",
+      foreignColumns: ["id", "merchant_id"],
+      onDelete: "restrict",
+    });
+    expect(uniqueIndexes(merchantItems)).toContainEqual({
+      name: "merchant_items_id_merchant_idx",
+      columns: ["id", "merchant_id"],
+      where: null,
+    });
+  });
 });
 
 describe("foreign key delete semantics", () => {
