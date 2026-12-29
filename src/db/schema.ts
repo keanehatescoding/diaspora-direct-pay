@@ -239,6 +239,7 @@ export const payments = pgTable(
     ...timestamps,
   },
   (t) => [
+    index("payments_order_idx").on(t.orderId),
     uniqueIndex("payments_reference_idx").on(t.reference),
     check("payments_amount_non_negative", sql`${t.amount} >= 0`),
   ],
