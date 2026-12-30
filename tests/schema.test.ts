@@ -258,6 +258,14 @@ describe("foreign key delete semantics", () => {
     });
   });
 
+  it("indexes payments by order for cascade deletes and lookups", () => {
+    const idx = getTableConfig(payments)
+      .indexes.find((i) => i.config.name === "payments_order_idx");
+    expect(idx).toBeDefined();
+    expect(idx?.config.columns.map(renderChunk)).toEqual(["order_id"]);
+    expect(idx?.config.unique).toBeFalsy();
+  });
+
   it("cascades user deletion to their recipients", () => {
     expect(foreignKeys(recipients).sender_id).toEqual({
       table: "users",
